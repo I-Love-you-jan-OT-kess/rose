@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Для тебя</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#000;color:#eee;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;font-family:sans-serif}
+h1{font-weight:300;font-size:24px;text-align:center;padding:18px 0 4px;letter-spacing:2px;text-shadow:0 0 14px #ff2d6f}
+canvas{flex:1;width:100%;min-height:0}
+#win{margin:8px;background:#111318;border:1px solid #2a2d35;border-radius:14px;height:28%;overflow:hidden}
+#bar{padding:10px 12px;border-bottom:1px solid #23262e;font:13px monospace;color:#888;display:flex;gap:6px;align-items:center}
+#bar i{width:10px;height:10px;border-radius:50%}
+#name{margin-left:6px}
+pre{font:11px/1.6 monospace;padding:8px 10px;white-space:pre;color:#cfd3dc}
+.k{color:#ff6b81}.n{color:#f5b76b}.f{color:#6cb6ff}
+</style>
+</head>
+<body>
+<h1 id="title">для тебя:</h1>
+<canvas id="c"></canvas>
+<div id="win">
+  <div id="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span id="name"></span></div>
+  <pre id="code"></pre>
+</div>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const WORD = 'я*тебя*люблю*';
+const CELL = 5;
+let W, H, S, parts = [];
+const glowCv = document.createElement('canvas');
+const gg = glowCv.getContext('2d');
+
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W * d; cv.height = H * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+  S = Math.min(W * 0.47, H * 0.42);
+  glowCv.width = Math.ceil(W / 9); glowCv.height = Math.ceil(H / 9);
+}
+
+// лепесток: начало, кривые Безье, цвета от тени к краю
+function petal(c, pts, y0, y1, dark, mid) {
+  // лепестки раскрываются по очереди и потом «дышат»
+  const i = petalNo++;
+  const k = Math.min(1, Math.max(0, (petalTime - i * 0.22) / 1.4));
+  const open = 1 + 2.2 * (k - 1) ** 3 + 1.2 * (k - 1) ** 2;
+  let mx = 0;
+  for (let j = 0; j < pts.length; j += 2) mx += pts[j];
+  const side = Math.sign(Math.round(mx * 2 / pts.length * 5));
+  const wave = Math.sin(petalTime * 2.2 - i * 0.7);
+  const center = i >= 5 && i <= 8;  // спираль бутона
+  const py = center ? -0.42 : 0.5;
+  c.save();
+  c.translate(0, py);
+  c.rotate(center ? wave * 0.16 * (i % 2 ? 1 : -1)
+    : side * (wave * 0.055 - (1 - open) * 0.6));
+  c.scale((0.35 + 0.65 * open) * (1 + wave * 0.018),
+    (0.35 + 0.65 * open) * (1 - wave * 0.018));
+  c.translate(0, -py);
+  c.beginPath();
+  c.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 6)
+    c.bezierCurveTo(...pts.slice(i, i + 6));
+  c.closePath();
+  c.lineJoin = 'round';
+  // тёмная тень вокруг отделяет лепесток от соседних
+  c.lineWidth = 0.13;
+  c.strokeStyle = '#000';
+  c.stroke();
+  const fill = c.createLinearGradient(0, y0, 0, y1);
+  fill.addColorStop(0, '#ff5c93');
+  fill.addColorStop(0.3, mid);
+  fill.addColorStop(1, dark);
+  c.fillStyle = fill;
+  c.fill();
+  c.lineWidth = 0.048;
+  c.strokeStyle = '#ffd0e0';
+  c.stroke();
+  c.restore();
+}
+
+let petalNo = 0, petalTime = 0;
+
+// опадающие лепестки
+function loosePetals(c, t) {
+  for (let i = 0; i < 7; i++) {
+    const life = (t * 0.16 + i * 0.143) % 1;
+    const x = (i % 2 ? 1 : -1) * (0.5 + (i * 0.37) % 0.5)
+      + Math.sin(t * 1.7 + i) * 0.12;
+    c.save();
+    c.translate(x, -0.5 + life * 1.65);
+    c.rotate(t * 1.3 + i);
+    c.scale(Math.cos(t * 2 + i) * 0.5 + 0.6, 1);
+    c.beginPath();
+    c.moveTo(0, 0.11);
+    c.bezierCurveTo(-0.17, 0, -0.09, -0.13, 0, -0.07);
+    c.bezierCurveTo(0.09, -0.13, 0.17, 0, 0, 0.11);
+    c.fillStyle = i % 3 ? '#ff2d6f' : '#ff8ab0';
+    c.fill();
+    c.restore();
+  }
+}
+
+function paintRose(c, t) {
+  petalNo = 0;
+  petalTime = t;
+  // задние лепестки
+  petal(c, [-.15,.3, -1.15,.25, -1.05,-.75, -.55,-.72,
+    -.35,-1.02, .05,-.9, .2,-.6], -.9, .3, '#4a0018', '#e0114f');
+  petal(c, [.1,.3, 1.2,.3, 1.08,-.7, .6,-.7,
+    .4,-1.05, -.05,-.95, -.2,-.6], -.9, .3, '#4a0018', '#d40b48');
+  // боковые
+  petal(c, [-.05,.72, -.9,.7, -1.12,.05, -.98,-.38,
+    -.65,-.38, -.45,-.05, -.2,.2], -.4, .7, '#52001a', '#f0205f');
+  petal(c, [.05,.72, .95,.72, 1.14,0, .97,-.42,
+    .62,-.4, .45,-.05, .2,.2], -.4, .7, '#52001a', '#f0205f');
+  // чаша бутона
+  petal(c, [-.62,-.15, -.68,-.75, -.15,-.88, .05,-.74,
+    .4,-.86, .72,-.6, .62,-.1, .35,.3, -.35,.3, -.62,-.15],
+    -.8, .2, '#2a000d', '#c4093f');
+  // спираль лепестков в середине
+  petal(c, [-.45,-.25, -.45,-.75, .35,-.8, .45,-.38,
+    .2,-.05, -.25,-.05, -.45,-.25], -.7, -.05, '#35000f', '#ff2d6f');
+  petal(c, [.34,-.38, .25,-.7, -.3,-.68, -.28,-.36,
+    -.18,-.12, .24,-.14, .34,-.38], -.62, -.12, '#250009', '#e51257');
+  petal(c, [-.17,-.4, -.16,-.6, .2,-.62, .21,-.42,
+    .14,-.26, -.06,-.25, -.17,-.4], -.57, -.25, '#1c0007', '#ff4d86');
+  petal(c, [-.04,-.42, -.05,-.52, .11,-.53, .11,-.43,
+    .08,-.36, -.01,-.35, -.04,-.42], -.5, -.35, '#150005', '#ff7aa6');
+  // передние лепестки чаши
+  petal(c, [-.66,-.28, -.4,-.2, -.05,.12, .32,.02,
+    .42,.35, .2,.6, 0,.66, -.45,.62, -.75,.2, -.66,-.28],
+    -.2, .65, '#4d0019', '#ff336f');
+  petal(c, [.65,-.3, .5,-.12, .28,.1, -.05,.22,
+    -.22,.38, -.12,.6, .05,.68, .5,.66, .8,.2, .65,-.3],
+    -.25, .68, '#4d0019', '#f21a5c');
+  // нижний лепесток
+  petal(c, [-.75,.38, -.4,.5, -.15,.42, 0,.56,
+    .2,.44, .5,.52, .77,.36, .68,.95, .15,.92, 0,.88,
+    -.2,.95, -.68,.92, -.75,.38], .4, .92, '#5c001d', '#ff4079');
+}
+
+const roseCv = document.createElement('canvas');
+const rc = roseCv.getContext('2d', {willReadFrequently: true});
+
+function toHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d) h = max === r ? (g - b) / d : max === g
+    ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, (max + min) * 50];
+}
+
+function rose(t) {
+  const R = S * 0.92;
+  const n = Math.ceil(S * 1.15 / CELL), size = n * 2 + 1;
+  roseCv.width = roseCv.height = size;
+  rc.translate(n + 0.5, n + 0.5);
+  rc.scale(R / CELL, R / CELL);
+  rc.rotate(Math.sin(t * 0.8) * 0.06);
+  paintRose(rc, t);
+  loosePetals(rc, t);
+  const px = rc.getImageData(0, 0, size, size).data;
+  const out = [];
+  for (let i = 0; i < size * size; i++) {
+    if (px[i * 4 + 3] < 120 || px[i * 4] < 40) continue;
+    const cx = i % size - n, cy = Math.floor(i / size) - n;
+    const [hue, l] = toHsl(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]);
+    // бегущий блик
+    const shine = Math.max(0, Math.sin((cx + cy) * 0.12 - t * 3)) ** 6;
+    out.push({x: cx * CELL, y: cy * CELL, cx, cy,
+      hue, light: Math.min(90, l * 1.05 + shine * 14)});
+  }
+  return out;
+}
+
+function heartCells(beat, t) {
+  const out = [];
+  const size = S * 0.82 * beat;
+  const n = Math.ceil(size * 1.5 / CELL);
+  for (let cy = -n; cy <= n; cy++) {
+    for (let cx = -n; cx <= n; cx++) {
+      const x = cx * CELL / size;
+      const y = -cy * CELL / size + 0.1;
+      const q = x * x + y * y - 1;
+      const f = q * q * q - x * x * y * y * y;
+      if (f > 0) continue;
+      const shine = Math.exp(-((x + .52) ** 2 + (y - .55) ** 2) * 7);
+      const body = 56 - (x * x + (y - .3) ** 2) * 20;
+      const wave = Math.sin(t * 5 - Math.hypot(x, y) * 9) * 7;
+      out.push({x: cx * CELL, y: cy * CELL, cx, cy,
+        hue: 349 - shine * 8,
+        light: f > -0.045 ? 70 + wave : body + shine * 42 + wave});
+    }
+  }
+  return out;
+}
+
+function fall(t) {
+  const k = Math.min(1, t / 3);
+  const ease = k * k * (3 - 2 * k);
+  const burst = Math.sin(Math.PI * k);
+  return parts.map(p => ({
+    x: p.a.x + (p.b.x - p.a.x) * ease + p.dx * burst,
+    y: p.a.y + (p.b.y - p.a.y) * ease + p.dy * burst,
+    cx: p.b.cx, cy: p.b.cy,
+    hue: p.a.hue + (((p.b.hue - p.a.hue + 540) % 360) - 180) * ease,
+    light: p.a.light + (p.b.light - p.a.light) * ease + 25 * burst
+  }));
+}
+
+function heart(t) {
+  const p = (t % 1.15) / 1.15;
+  const hit = c => Math.exp(-((p - c) ** 2) / 0.0025);
+  const beat = 1 + 0.15 * hit(0.12) + 0.09 * hit(0.36);
+  const out = heartCells(beat, t);
+  // волна от удара
+  const k = 1.05 + p * 0.55;
+  for (let a = 0; a < Math.PI * 2; a += 0.07) {
+    const x = 16 * Math.sin(a) ** 3;
+    const y = 13 * Math.cos(a) - 5 * Math.cos(2 * a)
+      - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+    out.push({x: x * S * 0.056 * k, y: -y * S * 0.056 * k,
+      cx: Math.round(x), cy: Math.round(y),
+      hue: 340, light: 55 * (1 - p)});
+  }
+  // маленькие сердечки летят вверх
+  for (let i = 0; i < 22; i++) {
+    const life = (t * (0.09 + i % 5 * 0.018) + i * 0.137) % 1;
+    out.push({ch: '♥', size: 9 + i % 4 * 4,
+      x: Math.sin(i * 12.9) * W * 0.47 + Math.sin(t + i) * 9,
+      y: H / 2 - life * H,
+      hue: 335 + i % 3 * 10, light: 70 * Math.sin(Math.PI * life)});
+  }
+  return out;
+}
+
+function prepare() {
+  const from = rose(6), to = heartCells(1, 0);
+  const n = Math.max(from.length, to.length);
+  parts = Array.from({length: n}, (_, i) => ({
+    a: from[i % from.length],
+    b: to[(i * 7919) % to.length],
+    dx: (Math.random() - 0.5) * W,
+    dy: (Math.random() - 0.5) * H
+  }));
+}
+
+function draw(cells) {
+  g.clearRect(0, 0, W, H);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  let font = '';
+  for (const c of cells) {
+    const f = `bold ${c.size || 7}px monospace`;
+    if (f !== font) g.font = font = f;
+    const i = ((c.cx + c.cy * 3) % WORD.length + WORD.length) % WORD.length;
+    g.fillStyle = `hsl(${c.hue},95%,${c.light}%)`;
+    g.fillText(c.ch || WORD[i], W / 2 + c.x, H / 2 + c.y);
+  }
+  // мягкое свечение для сердца (на розе выключено)
+  if (stage === 0) return;
+  gg.clearRect(0, 0, glowCv.width, glowCv.height);
+  gg.drawImage(cv, 0, 0, glowCv.width, glowCv.height);
+  g.save();
+  g.globalCompositeOperation = 'lighter';
+  g.globalAlpha = 0.55;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(glowCv, 0, 0, W, H);
+  g.restore();
+}
+
+const STAGES = [
+  {file: 'rose.js — роза цветёт', fn: rose, time: 6},
+  {file: 'fall.js — распадается', fn: fall, time: 3},
+  {file: 'heart.js — сердце стучит', fn: heart, time: 8}
+];
+const nameEl = document.getElementById('name');
+const codeEl = document.getElementById('code');
+const titleEl = document.getElementById('title');
+let stage = -1, start = 0, lines = [], shown = -1;
+
+function paint(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/\b(const|let|for|if|return|function|continue)\b|\b(\d+\.?\d*)\b|\b(\w+)(?=\()/g,
+      (m, k, n, f) => `<span class="${k ? 'k' : n ? 'n' : 'f'}">${m}</span>`);
+}
+
+function setStage(i, now) {
+  stage = i; start = now; shown = -1;
+  if (i === 0) prepare();
+  nameEl.textContent = STAGES[i].file;
+  lines = STAGES[i].fn.toString().split('\n');
+  titleEl.textContent = i === 2 ? 'я тебя люблю ❤️' : 'для тебя:';
+  window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('medium');
+}
+
+function typeCode(t, dur) {
+  const count = Math.min(lines.length, Math.floor(t / (dur * 0.85) * lines.length) + 1);
+  if (count === shown) return;
+  shown = count;
+  const fit = Math.max(3, Math.floor((codeEl.parentElement.clientHeight - 55) / 17.6));
+  codeEl.innerHTML = paint(lines.slice(Math.max(0, count - fit), count).join('\n'));
+}
+
+function loop(now) {
+  now /= 1000;
+  if (stage < 0) setStage(0, now);
+  if (now - start > STAGES[stage].time) setStage((stage + 1) % STAGES.length, now);
+  const t = now - start;
+  draw(STAGES[stage].fn(t));
+  typeCode(t, STAGES[stage].time);
+  requestAnimationFrame(loop);
+}
+
+window.Telegram?.WebApp?.ready();
+window.Telegram?.WebApp?.expand();
+addEventListener('resize', () => { resize(); prepare(); });
+cv.onclick = () => { stage = -1; };
+resize();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
